@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Join a group order · Twiggy Genie</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 30px 5%;
+        font: 16px/1.55 system-ui;
+        color: #183c30;
+        background: #f6f5ed;
+      }
+      header,
+      article,
+      footer {
+        display: flex;
+        gap: 12px;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      h1 {
+        font: normal clamp(36px, 7vw, 56px) Georgia;
+        margin: 30px 0 12px;
+        letter-spacing: -2px;
+      }
+      h2 {
+        font-size: 18px;
+        margin: 0;
+      }
+      a {
+        color: inherit;
+      }
+      article,
+      form {
+        background: white;
+        border: 1px solid #d5d9cf;
+        border-radius: 20px;
+        padding: 20px;
+        margin-bottom: 12px;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+        background: white;
+        max-width: 100%;
+        padding: 12px;
+        border: 1px solid #c3cfc7;
+        border-radius: 12px;
+      }
+      label {
+        display: grid;
+        gap: 4px;
+        margin-bottom: 12px;
+      }
+      button {
+        background: #194d39;
+        color: white;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.55;
+      }
+      output {
+        display: block;
+        margin: 16px 0;
+        font-weight: 600;
+      }
+      small {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <header><strong>✳ twiggy genie</strong><a href="/">Order separately</a></header>
+    <h1>Join the table</h1>
+    <p>
+      Choose your food preferences first. You can add to the shared cart for 30 minutes after the
+      host creates the link. The host reviews and confirms the order.
+    </p>
+    <form id="filter">
+      <label
+        >Diet<select id="diet">
+          <option value="veg">Vegetarian</option>
+          <option value="jain">Jain</option>
+          <option value="eggetarian">Eggetarian</option>
+          <option value="nonveg">Non-vegetarian</option>
+        </select></label
+      >
+      <label
+        >Allergens<input id="allergens" placeholder="Peanut, dairy, tree nut" maxlength="120"
+      /></label>
+      <button>Show eligible dishes</button>
+    </form>
+    <output id="notice" role="status"></output>
+    <main id="menu"></main>
+    <script src="/join.js"></script>
+  </body>
+</html>

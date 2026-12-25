@@ -258,6 +258,154 @@
         font-size: 48px;
       }
     }
+    #group input,
+    #preferences input {
+      width: 100%;
+    }
+    #group output,
+    #saved {
+      display: block;
+      margin: 8px 0;
+      overflow-wrap: anywhere;
+    }
+    #group button,
+    #orderButtons button {
+      margin: 6px 0;
+    }
+    #cart {
+      overflow-wrap: anywhere;
+    }
+    #feed .progress {
+      background: #e9f4ea;
+      padding: 10px;
+      border-radius: 12px;
+    }
+    #actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    #actions button {
+      padding: 9px 12px;
+    }
+    #feed .trace {
+      overflow-wrap: anywhere;
+      color: #53635a;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    #browse {
+      float: right;
+      margin-top: -6px;
+      font-size: 14px;
+      background: #ffeedb;
+      border: 0;
+    }
+    #explorer {
+      width: min(780px, 96vw);
+      border: 1px solid #cbd9cc;
+      background: #f6f5ed;
+      color: inherit;
+      border-radius: 24px;
+      padding: 24px;
+      max-height: 85dvh;
+      overflow: auto;
+    }
+    #explorer::backdrop {
+      background: #102f26aa;
+    }
+    #explorer header {
+      padding: 0 0 16px;
+      margin-bottom: 16px;
+    }
+    #explorer h2 {
+      margin: 0;
+    }
+    #search {
+      grid-template-columns: 2fr 1fr 1fr;
+      align-items: center;
+    }
+    #search > * {
+      min-width: 0;
+    }
+    #choices section {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: white;
+      border-radius: 16px;
+      border: 1px solid #dbdfd4;
+      padding: 14px;
+      margin: 8px 0;
+    }
+    #choices p {
+      margin: 0;
+      flex: 1;
+    }
+    #choices button {
+      flex: none;
+      font-size: 14px;
+    }
+    #found {
+      display: block;
+      margin: 12px 0;
+      color: #526559;
+    }
+    #back {
+      margin-top: 10px;
+    }
+    @media (max-width: 600px) {
+      #search {
+        grid-template-columns: 1fr 1fr;
+      }
+      #search input[name='query'] {
+        grid-column: 1/-1;
+      }
+      #explorer {
+        padding: 16px;
+      }
+      #choices section {
+        align-items: start;
+        flex-direction: column;
+      }
+      #browse {
+        float: none;
+        margin-left: 10px;
+      }
+      #ask {
+        flex-wrap: wrap;
+      }
+      #ask input {
+        min-width: 110px;
+      }
+    }
+    #quickEdit {
+      justify-content: flex-start;
+      padding: 8px 0;
+    }
+    #delivery {
+      font-size: 14px;
+      color: #597462;
+    }
+    #feed .trace {
+      font: 12px/1.5 monospace;
+      margin-top: 16px;
+    }
+    #feed .trace li {
+      margin: 4px 0;
+    }
+    #feed summary {
+      cursor: pointer;
+    }
+    #feed .reply {
+      white-space: pre-wrap;
+    }
+    #feed > p {
+      overflow-wrap: anywhere;
+    }
   </style>
   <header>
     <b><span>✳</span> twiggy genie</b>
@@ -332,11 +480,55 @@
   <main hidden id="shop">
     <article>
       <small>GENIE CHAT</small>
+      <button id="browse">Browse menus</button>
+      <dialog id="explorer" aria-labelledby="menuHeading">
+        <header>
+          <h2 id="menuHeading">Restaurants</h2>
+          <button id="closeMenu" aria-label="Close menu">Close ×</button>
+        </header>
+        <form id="search">
+          <input
+            name="query"
+            aria-label="Dish or cuisine"
+            placeholder="Dish or cuisine"
+            maxlength="90"
+          />
+          <input
+            name="max_price"
+            aria-label="Maximum price"
+            type="number"
+            min="1"
+            max="100000"
+            placeholder="Max ₹"
+          />
+          <input
+            name="max_eta"
+            aria-label="Arrival within minutes"
+            type="number"
+            min="1"
+            placeholder="Minutes"
+          />
+          <select name="min_rating" aria-label="Restaurant rating">
+            <option value="">Any rating</option>
+            <option value="4">4+ stars</option>
+            <option value="4.5">4.5+ stars</option>
+          </select>
+          <label><input name="veg" type="checkbox" /> Veg only</label>
+          <button class="primary">Search</button>
+        </form>
+        <button id="back" hidden>← Restaurants</button>
+        <output id="found" aria-live="polite"></output>
+        <section id="choices"></section>
+      </dialog>
       <h1>What’s cooking?</h1>
       <nav id="chips">
         <button>Spicy under 300</button><button>Masala dosa</button><button>My usual</button>
       </nav>
       <div id="feed" aria-live="polite"></div>
+      <nav id="quickEdit" hidden>
+        <button value="yes" class="primary" id="approve">Confirm</button>
+        <button value="no">Keep editing</button>
+      </nav>
       <form id="ask">
         <input id="msg" required maxlength="120" placeholder="Tell me what you’re craving" /><button
           type="button"
@@ -352,17 +544,36 @@
     </article>
     <aside>
       <h2>Your cart</h2>
-      <p id="cart"></p>
+      <p id="cart" aria-live="polite"></p>
+      <p id="delivery" hidden></p>
       <hr />
       <footer><strong>Total</strong><b id="amount"></b></footer>
       <div id="actions">
         <button value="make it two">Make it two</button
-        ><button value="less spicy">Less spicy</button><button value="remove">Remove last</button
-        ><button class="primary" value="yes">Yes</button>
+        ><button value="less spicy">Less spicy</button><button value="remove">Remove last</button>
       </div>
       <p id="limits"></p>
+      <details id="group">
+        <summary>Group order</summary>
+        <p>
+          Choose a dish to set the restaurant. Friends can add dishes within your limits. Only you
+          can check out.
+        </p>
+        <button id="share">Create invite link</button>
+        <div id="sharing" hidden>
+          <label>Guest link<input id="invite" type="text" readonly /></label>
+          <button id="copyLink">Copy link</button>
+        </div>
+        <button id="revoke" hidden>End invitation</button>
+        <output id="shareStatus"></output>
+      </details>
+      <button id="resetFilters" hidden>Reset chat filters</button>
       <button id="review">Review order</button>
       <p hidden id="tracking"></p>
+      <nav hidden id="orderButtons">
+        <button value="track order">Track order</button
+        ><button value="cancel order" id="cancel">Cancel order</button>
+      </nav>
       <details>
         <summary>Budget and address</summary>
         <form id="preferences">
@@ -379,4 +590,5 @@
     </aside>
   </main>
   <script src="/app.js"></script>
+  <script src="/menu.js"></script>
 </html>

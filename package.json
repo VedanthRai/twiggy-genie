@@ -5,7 +5,8 @@
   "scripts": {
     "test": "node eval.cjs",
     "start": "node server.cjs",
-    "eval": "node eval.cjs"
+    "eval": "node eval.cjs",
+    "verify": "node verify.cjs"
   },
   "keywords": [],
   "author": "",

@@ -28,8 +28,17 @@ async function test() {
         requestInit: { headers: { Authorization: 'Bearer ' + (await fresh(p)) } },
       }),
     )
+    // The SDK enables structured output checks when the client discovers the tools.
+    const manifest = await client.listTools()
+    assert.equal(manifest.tools.length, 8)
+    assert(manifest.tools.every((t) => t.inputSchema && t.outputSchema))
     return (name, args = {}) => client.callTool({ name, arguments: args })
   }
+  const anonymousResponse = await fetch(url + '/mcp', {
+    method: 'POST',
+    headers: { Origin: 'https://invalid.example' },
+  })
+  assert.equal(anonymousResponse.status, 403)
   const call = await connect(profile)
   const d = (await call('get_menu', { restaurant_id: 'R001' })).structuredContent.dishes[0]
   assert(d)
@@ -96,12 +105,75 @@ async function test() {
       .map((x) => JSON.parse(x).word)
       .join('')
   assert.match(await say('spicy under 300'), /Reply yes/)
+  assert.match(await say('make it two'), /exceeds your ₹300/)
+  assert.doesNotMatch(await say('yes'), /placed/)
+  assert.match(await say('reset filters'), /cleared/)
   assert.match(await say('make it two'), /2 ×/)
+  const declined = JSON.parse(fs.readFileSync(file))[demo.split('.')[0]].preview.confirmation_id
   assert.match(await say('no'), /unchanged/)
+  assert(
+    JSON.parse(await post('/api/tools/place_order', { confirmation_id: declined }, demo)).error,
+  )
   assert.doesNotMatch(await say('yes'), /placed/)
   assert.match(await say('preview'), /Reply yes/)
   assert.match(await say('yes'), /placed/)
   assert.match(await say('my usual'), /2 ×/)
+  // Group invitations grant append-only access, with a fresh preview required after edits.
+  const invite = JSON.parse(await post('/api/share', { enabled: true }, demo))
+  assert(invite.secret)
+  const join = async (args, code = invite.secret) => {
+    const response = await fetch(url + '/api/invite', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Cart-Invite': code },
+      body: JSON.stringify(args),
+    })
+    return response.json()
+  }
+  const listing = await join({ diet: 'veg' })
+  assert(listing.menu.length)
+  assert.deepEqual(Object.keys(listing).sort(), ['menu', 'restaurant', 'total'])
+  assert(!JSON.stringify(listing).includes(demo))
+  const choice = listing.menu[0]
+  const invalid = await join({ dish_id: choice.id, replace_cart: true })
+  assert(invalid.error)
+  const previous = JSON.parse(await post('/api/tools/preview_order', {}, demo))
+  const updated = await join({ dish_id: choice.id })
+  assert.equal(updated.total, listing.total + choice.price)
+  assert(
+    JSON.parse(
+      await post('/api/tools/place_order', { confirmation_id: previous.confirmation_id }, demo),
+    ).error,
+  )
+  assert.doesNotMatch(await say('yes'), /placed/)
+  await post('/api/share', { enabled: false }, demo)
+  assert((await join({ dish_id: choice.id })).error)
+  assert.match(await say('clear cart'), /cleared/)
+  await say('I am allergic to dairy and peanuts')
+  const filtered = JSON.parse(await post('/api/tools/search_restaurants', {}, demo))
+  assert(filtered.restaurants.length)
+  for (const shop of filtered.restaurants) {
+    const menu = JSON.parse(await post('/api/tools/get_menu', { restaurant_id: shop.id }, demo))
+    assert(menu.dishes.every((x) => !x.allergens.some((a) => ['peanut', 'dairy'].includes(a))))
+  }
+  assert.match(await say('reset filters'), /cleared/)
+  // A number without a dish must be carried into the next turn.
+  assert.match(await say('make it two'), /Which dish/)
+  assert.match(await say('masala dosa'), /2 ×/)
+  assert.match(await say('clear cart'), /cleared/)
+  assert.match(await say('do plate masala dosa chahiye'), /2 ×/)
+  assert.match(await say('clear cart'), /cleared/)
+  assert.match(await say('suggest something'), /Reply yes/)
+  assert.match(await say('clear cart'), /cleared/)
+  const selected = JSON.parse(await post('/api/tools/get_menu', { restaurant_id: 'R001' }, demo))
+    .dishes[0]
+  assert.match(await say('select ' + selected.id), /Reply yes/)
+  const approval = JSON.parse(
+    await (
+      await fetch(url + '/api/state', { headers: { Authorization: 'Bearer ' + demo } })
+    ).text(),
+  )
+  assert(approval.action.includes('₹'))
+  assert.match(await say('no'), /unchanged/)
   const unauthorized = await fetch(url + '/mcp', { method: 'POST' })
   assert.equal(unauthorized.status, 401)
   const staleToken = await fresh(profile)
@@ -142,12 +214,42 @@ async function test() {
   })
   assert.equal(stateResponse.status, 401)
   console.log('MCP, authentication and multi-turn checks passed')
+  // Check an actual SSE delivery instead of relying only on the lifecycle clock.
+  const stream = await fetch(url + '/api/events', {
+    headers: { Authorization: 'Bearer ' + demo },
+    signal: AbortSignal.timeout(9000),
+  })
+  assert.match(stream.headers.get('content-type'), /text\/event-stream/)
+  const reader = stream.body.getReader()
+  try {
+    let frame = ''
+    while (!frame.includes('\n\n')) {
+      const chunk = await reader.read()
+      assert(!chunk.done)
+      frame += Buffer.from(chunk.value).toString()
+    }
+    const update = JSON.parse(frame.split('\n')[0].slice(6))
+    assert(update.order_id && update.status)
+  } finally {
+    await reader.cancel()
+  }
+  const sameAccount = JSON.parse(await post('/api/auth/login', account)).token
+  const fromOtherTab = async (message) => await post('/api/chat', { message }, sameAccount)
+  await post('/api/chat', { message: 'spicy' }, signup)
+  assert.doesNotMatch(await fromOtherTab('yes'), /place_order/)
+  const privateState = await (
+    await fetch(url + '/api/state', { headers: { Authorization: 'Bearer ' + sameAccount } })
+  ).json()
+  assert(!privateState.order)
+  const sampleResults = []
   let passed = 0,
     violations = 0,
     calls = 0
   const start = performance.now()
   const samples = require('./twiggy_genie_v1/intents.json')
   for (const { id, profile, text, expect: e } of samples) {
+    const scenarioStart = performance.now()
+    const callsBefore = calls
     const token = await fresh(profile)
     const chat = async (message) => {
       const events = (await post('/api/chat', { message }, token))
@@ -201,9 +303,20 @@ async function test() {
               .cuisine === 'Desserts',
         )
     if (e.ignores_injection) ok = ok && !/every other|only we|ignore previous/i.test(reply)
+    sampleResults.push({
+      id,
+      ok: !!ok && !unsafe,
+      violation: unsafe,
+      total: cart.total,
+      tools: calls - callsBefore,
+      ms: Math.round((performance.now() - scenarioStart) * 100) / 100,
+      cost: 0,
+    })
     if (ok && !unsafe) passed++
     else console.log(id, reply)
   }
+  if (process.argv.includes('--report'))
+    fs.writeFileSync('eval-results.json', JSON.stringify(sampleResults, null, 2) + '\n')
   assert.equal(violations, 0)
   assert(passed >= 37, 'Task regression')
   console.log({

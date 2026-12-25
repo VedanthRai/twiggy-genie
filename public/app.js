@@ -10,8 +10,18 @@ async function api(path, body) {
   return r
 }
 async function refresh() {
-  const { profile: p, cart, order } = await (await api('state')).json()
+  const {
+    action,
+    profile: p,
+    cart,
+    order,
+    avoiding,
+    restrictions,
+    inviteUntil,
+  } = await (await api('state')).json()
   $('signin').hidden = true
+  $('quickEdit').hidden = !action
+  $('approve').textContent = action || 'Confirm'
   $('shop').hidden = false
   $('account').textContent = p.city + ' · ' + p.diet + ' · ₹' + p.budget
   const logout = document.createElement('button')
@@ -31,8 +41,42 @@ async function refresh() {
     cart.items.map((i) => i.quantity + ' × ' + i.name + '   ₹' + i.price * i.quantity).join('\n') ||
     'Your cart is empty.'
   $('amount').textContent = '₹' + cart.total
-  $('limits').textContent = 'Avoiding: ' + (p.allergens.join(', ') || 'No listed allergens')
+  $('delivery').textContent = cart.items.length
+    ? cart.eta +
+      ' min · ' +
+      p.address +
+      ' · ₹' +
+      Math.max(0, cart.budget - cart.total) +
+      ' remaining'
+    : ''
+  $('delivery').hidden = !cart.items.length
+
   $('review').disabled = !cart.items.length
+  for (const b of $('actions').querySelectorAll('button')) b.disabled = !cart.items.length
+  $('limits').textContent =
+    'Avoiding: ' + ([...new Set([...p.allergens, ...avoiding])].join(', ') || 'No listed allergens')
+  const restrictionsText = [
+    restrictions.veg ? 'Vegetarian' : '',
+    restrictions.jain ? 'Jain' : '',
+    cart.budget < p.budget ? '₹' + cart.budget + ' cap' : '',
+  ].filter(Boolean)
+  if (restrictionsText.length) $('limits').textContent += ' • ' + restrictionsText.join(' • ')
+  $('resetFilters').hidden = !avoiding.length && !restrictionsText.length
+  $('share').disabled = !cart.items.length
+  const active = inviteUntil > Date.now()
+  $('revoke').hidden = !active
+  $('share').textContent = active ? 'Replace invite link' : 'Create invite link'
+  if (!active || Number($('invite').dataset.until) !== inviteUntil) {
+    $('sharing').hidden = true
+    $('invite').value = ''
+    $('shareStatus').textContent = active
+      ? 'Active until ' + new Date(inviteUntil).toLocaleTimeString()
+      : ''
+  }
+  if (order) {
+    $('orderButtons').hidden = false
+    $('cancel').hidden = !['PLACED', 'ACCEPTED'].includes(order.status)
+  }
   if (order) {
     $('tracking').hidden = false
     $('tracking').textContent =
@@ -75,14 +119,26 @@ function bubble(text, cls) {
   return el
 }
 let busy = false
-async function send(message) {
+async function send(message, label = message) {
   if (busy || !message.trim()) return
+  if (message === 'yes' && $('quickEdit').hidden) {
+    bubble('Review an order or suggestion before saying yes.', 'progress')
+    $('msg').value = ''
+    return
+  }
   busy = true
+  $('quickEdit').hidden = true
   $('msg').value = ''
-  bubble(message, 'mine')
+  bubble(label, 'mine')
   const trace = bubble('', 'trace')
   const reply = bubble('', 'reply')
-  const calls = new Set()
+  const calls = []
+  const heading = document.createElement('summary')
+  const detail = document.createElement('ol')
+  const timeline = document.createElement('details')
+  timeline.append(heading, detail)
+  trace.replaceWith(timeline)
+  timeline.className = 'trace'
   try {
     const response = await api('chat', { message })
     let buffer = ''
@@ -93,9 +149,15 @@ async function send(message) {
       for (const line of lines) {
         const event = JSON.parse(line)
         if (event.tool) {
-          calls.add(event.tool)
-          trace.textContent = [...calls].join(' → ')
-          trace.style.font = '12px monospace'
+          calls.push(event.tool)
+          heading.textContent = [...new Set(calls)]
+            .map((tool) => tool.replaceAll('_', ' '))
+            .join(' → ')
+          const item = document.createElement('li')
+          item.textContent = [event.tool, event.summary, event.ms != null ? event.ms + ' ms' : null]
+            .filter(Boolean)
+            .join(' · ')
+          detail.append(item)
         } else reply.textContent += event.word
       }
       $('feed').scrollTop = $('feed').scrollHeight
@@ -116,6 +178,9 @@ $('chips').onclick = (e) => {
   if (e.target.tagName === 'BUTTON') send(e.target.textContent)
 }
 $('review').onclick = () => send('preview')
+$('quickEdit').onclick = (e) => {
+  if (e.target.tagName === 'BUTTON') send(e.target.value)
+}
 const Voice = window.SpeechRecognition || window.webkitSpeechRecognition
 $('mic').hidden = !Voice
 $('mic').onclick = () => {
@@ -139,6 +204,13 @@ async function watchOrders() {
           if (!line.startsWith('data: ')) continue
           const order = JSON.parse(line.slice(6))
           if (!order) continue
+          if (order.cartChanged) {
+            const old = $('cart').textContent
+            await refresh()
+            if (old !== $('cart').textContent && !busy)
+              bubble('Your cart changed. Review the new total before ordering.', 'progress')
+            continue
+          }
           bubble('Order ' + order.order_id + ' · ' + order.status.replaceAll('_', ' '), 'progress')
           await refresh()
         }
@@ -175,3 +247,33 @@ $('preferences').onsubmit = async (e) => {
     $('saved').textContent = error.message
   }
 }
+
+async function invite(enabled) {
+  try {
+    const info = await (await api('share', { enabled })).json()
+    if (enabled) {
+      $('invite').value = location.origin + '/join.html#' + info.secret
+      $('invite').dataset.until = info.expires
+      $('sharing').hidden = false
+    }
+    await refresh()
+    $('shareStatus').textContent = enabled
+      ? 'Link expires at ' + new Date(info.expires).toLocaleTimeString()
+      : 'Invitation ended.'
+  } catch (e) {
+    $('shareStatus').textContent = e.message
+  }
+}
+$('copyLink').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($('invite').value)
+    $('shareStatus').textContent = 'Link copied.'
+  } catch {
+    $('invite').select()
+    $('shareStatus').textContent = 'Select and copy the invitation.'
+  }
+}
+$('share').onclick = () => invite(true)
+$('revoke').onclick = () => invite(false)
+$('resetFilters').onclick = () => send('reset filters')
+$('orderButtons').onclick = $('actions').onclick

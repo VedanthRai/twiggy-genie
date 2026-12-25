@@ -45,3 +45,15 @@ A cart line holds a dish ID, unit price, name and quantity. A cart belongs to on
 ## Walkthrough exercise
 
 Use a ₹500 test account. Preview an eligible dish. Change its quantity, attempt to place using the previous ID and show the rejection. Preview again and approve once. Replay the ID. Explain why the shared server controls order creation even when an external assistant bypasses the chat interface. Then run npm test and inspect the ₹400 office-order miss. The extra confirmation applies only after the cart meets the budget.
+
+## Group ordering
+
+The host chooses one restaurant through the cart. POST /api/share issues a 256-bit invitation. Its digest, restaurant and 30-minute deadline are stored in the account. The URL fragment is removed on opening the guest page. The secret is exchanged only in the X-Cart-Invite header at POST /api/invite. It never authenticates /mcp, state or checkout.
+
+[group.cjs](group.cjs) validates the guest payload, gets an eligible host menu, adds the guest restrictions and rechecks the selected ID under serialized access. The append uses the same add_to_cart function as checkout. Only eligible dishes, restaurant name and the aggregate total return to the guest. A host can replace or revoke the invitation. The guest page deliberately loses its capability on refresh. Reopen the original invitation to continue.
+
+A guest edit deletes the outstanding checkout ID, proposed replacements and chat approvals. SSE sends a cartChanged event so the host sees updated quantities and can preview again. Checkout revokes the invitation. Confirmation buttons are scoped to the session that received the chat preview, while MCP IDs are checked against the account.
+
+## Storage verification
+
+Local tests use disposable JSON files. A separate smoke run used the pg driver against a temporary PGlite PostgreSQL protocol server on loopback. The test saved a token, cart and invite, restarted the Node application against the same database, added an invited portion, previewed and placed the order. Hosted database networking and TLS remain release checks.

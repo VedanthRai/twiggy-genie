@@ -10,6 +10,11 @@ const yes = /^(yes|haan|confirm)[.!]?$/
 
 function parse(text, profile, previous) {
   const t = text
+    .replace(/\b(\d{1,3}),(\d{3})\b/g, '$1$2')
+    .replace(/\bhalf an hour\b/g, '30 minutes')
+    .replace(/\b(\d+)\s*hours?\b/g, (_, h) => Number(h) * 60 + ' minutes')
+    .replace(/\b(?:less than|up to|at most|not more than)\s+(?:rs\.? )?(\d+)/g, 'under $1')
+    .replace(/\b(?:under|within|below|in) (\d+)\s*min/g, '$1 min')
     .replace(/\b(biryanis|dosas|desserts|samosas)\b/g, (x) => x.slice(0, -1))
     .replace(/kam teekha/g, 'less spicy')
     .replace(/ke neeche/g, 'under')
@@ -31,8 +36,24 @@ function parse(text, profile, previous) {
     'nut',
     'milk',
     'groundnut',
+    'lactose',
+    'wheat',
+    'cashew',
+    'almond',
+    'prawn',
+    'shrimp',
+    'soya',
+    'treenut',
   ]) {
-    if (new RegExp('(no |without |allergic to |avoid )' + word + '|' + word + '[- ]free').test(t))
+    if (
+      new RegExp(
+        '(?:no |without |allergic to |avoid |exclude |allergy to |allergy: |allergies: |can.t eat |allergic to )(?:[a-z ]+(?:, | and | or ))?' +
+          word +
+          's?\\b|\\b' +
+          word +
+          's?[- ](?:free|allergy|allergies)',
+      ).test(t)
+    )
       exclude.push(word)
   }
   const filters = {
@@ -40,22 +61,31 @@ function parse(text, profile, previous) {
     max_eta: Number(t.match(/(\d+)\s*min/)?.[1]) || undefined,
     min_spice: !swap && !t.includes('not spicy') && /spicy|teekha/.test(t) ? 3 : undefined,
     max_spice:
-      swap && previous ? previous.spice_level - 1 : /mild|not spicy/.test(t) ? 2 : undefined,
+      swap && previous && /less spicy|milder|mild/.test(t)
+        ? previous.spice_level - 1
+        : /mild|not spicy/.test(t)
+          ? 2
+          : undefined,
     veg: (/vegetarian|\bveg\b/.test(t) && !/non[- ]?veg/.test(t)) || undefined,
     jain: /\bjain\b/.test(t) || undefined,
     exclude,
   }
   const named = t.match(/from (.+?)(?:,|$)/)?.[1]
   const words = t
+    .replace(/\b(?:two|for|more|now|too|please|another|want|give|fast|cheap|just|all)\b/g, ' ')
     .replace(named || '', '')
     .replace(/(?:less spicy|not spicy|non[- ]?veg)/g, '')
-    .replace(/(?:no |without |allergic to |avoid )[\w]+/g, '')
+    .replace(/(?:no |without |allergic to |avoid |exclude )[\w]+/g, '')
     .split(/[^a-z]+/)
     .filter((w) => w.length > 2 && vocabulary.has(w) && !ignored.has(w))
   const cuisine = restaurants.find((r) => t.includes(r.cuisine.toLowerCase()))?.cuisine
   if (cuisine && cuisine !== 'Biryani') filters.cuisine = cuisine
   if (t.includes('dessert')) filters.cuisine = 'Desserts'
-  const query = !swap && words.length ? words.join(' ') : undefined
+  const replacement = swap ? t.match(/(?:with|for|instead of) (.+)$/)?.[1] : null
+  const desired = replacement
+    ?.split(/[^a-z]+/)
+    .filter((w) => vocabulary.has(w) && !ignored.has(w) && w.length > 2)
+  const query = swap ? desired?.join(' ') || undefined : words.length ? words.join(' ') : undefined
   return { quantity, swap, filters, named, query, cap }
 }
 
@@ -63,7 +93,23 @@ function chat(u, message, call) {
   const t = message
     .trim()
     .toLowerCase()
-    .replace('make it one', 'make it 1')
+    .replace(/^(?:make it|for) one$/, 'make it 1')
+    .replace(/^(?:make it|for) two$/, 'make it 2')
+    .replace(/^(?:make it|for) three$/, 'make it 3')
+    .replace(/^([a-z]+) (?:ke badle|ki jagah) (.+)$/, 'swap $1 for $2')
+    .replace(/(\d+) minute(?:s)? (?:mein|me)/g, '$1 minutes')
+    .replace(/(?:ek|one) plate/g, '1')
+    .replace(/(\d+) ke andar/g, 'under $1')
+    .replace(/\b(?:haan ji|ha ji|haan kar do)\b/g, 'yes')
+    .replace('make that', 'make it')
+    .replace('make them', 'make it')
+    .replace('change it to', 'make it')
+    .replace(/\b(less hot|not as spicy|less heat)\b/g, 'less spicy')
+    .replace(
+      /\b(do|teen|char) (?:plate|plates|portion|portions)\b/g,
+      (_, n) => ({ do: 'two', teen: '3', char: '4' })[n],
+    )
+    .replace(/(\d+)\s*(?:rupaye|rupees|rs) (?:ke neeche|ke andar)/g, 'under $1')
     .replace(/\b(three|four|five|six|seven|eight|nine|ten)\b/g, (w) =>
       String('zero one two three four five six seven eight nine ten'.split(' ').indexOf(w)),
     )
@@ -72,14 +118,42 @@ function chat(u, message, call) {
     .replace('kam spicy', 'less spicy')
     .replace('do plate', 'two')
     .replace('mera usual', 'my usual')
+  if (/^(?:reset|clear) (?:chat |extra )?(?:restrictions|allergies|filters)$/.test(t)) {
+    delete u.avoiding
+    delete u.limit
+    delete u.vegetarian
+    delete u.jain
+    delete u.offer
+    delete u.preview
+    delete u.pending
+    delete u.again
+    return 'Chat filters cleared. Your saved profile still applies.'
+  }
   const cart = call('view_cart', {})
+  const question = u.clarify
+  delete u.clarify
   const last = cart.items.at(-1)
   function preview() {
     const p = call('preview_order', {})
     u.pending = p.confirmation_id
     const lines = p.items.map((i) => i.quantity + ' × ' + i.name + ' ₹' + i.quantity * i.price)
-    return lines.join(', ') + ' • ₹' + p.total + '. Place this order? Reply yes.'
+    const source = dishes.find((d) => d.id === p.items[0].dish_id)
+    const shop = restaurants.find((r) => r.id === source.restaurant_id)
+    const allergens = [
+      ...new Set(p.items.flatMap((i) => dishes.find((d) => d.id === i.dish_id).allergens)),
+    ]
+    return (
+      [
+        shop.name,
+        lines.join(', '),
+        'Total ₹' + p.total,
+        'Listed allergens: ' + (allergens.join(', ') || 'none'),
+        'Deliver to ' + u.profile.address,
+      ].join(' • ') + '. Place this order? Reply yes.'
+    )
   }
+  if (yes.test(t) && !u.pending && !u.offer && last)
+    return 'Review the current cart first. Type preview to continue.'
   if (yes.test(t) && u.pending && u.preview?.expires <= Date.now())
     return 'The five-minute preview expired. Type preview to review again.'
   if (yes.test(t) && u.pending) {
@@ -94,13 +168,64 @@ function chat(u, message, call) {
   }
   delete u.pending
   delete u.again
+  // A non-approval also revokes the server-side ID from the previous chat turn.
+  delete u.preview
   const offer = u.offer
   delete u.offer
   if (yes.test(t) && offer && offer.expires > Date.now()) {
     call('add_to_cart', offer.args)
     return preview()
   }
+  if (/^select d[0-9]+$/.test(t)) {
+    const choice = dishes.find((x) => x.id === t.slice(7).toUpperCase())
+    if (!choice) return 'Which menu item did you mean?'
+    const item = call('get_menu', { restaurant_id: choice.restaurant_id }).dishes.find(
+      (x) => x.id === choice.id,
+    )
+    if (!item) return 'That item is unavailable. Would you like another dish?'
+    if (last && dishes.find((x) => x.id === last.dish_id).restaurant_id !== choice.restaurant_id) {
+      u.offer = {
+        args: { dish_id: choice.id, quantity: 1, replace_cart: true },
+        expires: Date.now() + 300000,
+      }
+      return (
+        'Switch restaurant and replace your cart with ' +
+        choice.name +
+        ' for ₹' +
+        choice.price +
+        '? Reply yes to preview.'
+      )
+    }
+    call('add_to_cart', { dish_id: choice.id })
+    return preview()
+  }
   if (/^(no|nah|nahi|stop)$/.test(t)) return 'Checkout paused. Your cart is unchanged.'
+  // Keep chat-specific restrictions across edits, alternate offers, and direct tool calls.
+  const request = parse(t, u.profile)
+  const requestedLimits = request.filters
+  if (Number.isFinite(request.cap)) {
+    u.limit = Math.min(request.cap, u.limit ?? Infinity)
+    delete u.preview
+    if (!request.cap)
+      return 'No dishes fit a zero budget. Say reset filters to return to your saved limit.'
+  }
+  if (requestedLimits.exclude.length || requestedLimits.veg || requestedLimits.jain) {
+    u.avoiding = [...new Set([...(u.avoiding || []), ...requestedLimits.exclude])]
+    if (requestedLimits.veg) u.vegetarian = true
+    if (requestedLimits.jain) u.jain = true
+    delete u.preview
+    const eligible = cart.items.filter((i) => {
+      const entry = dishes.find((d) => d.id === i.dish_id)
+      const menu = call('get_menu', { restaurant_id: entry.restaurant_id })
+      return menu.dishes.some((d) => d.id === entry.id)
+    })
+    if (eligible.length !== cart.items.length) {
+      for (const item of cart.items) {
+        if (!eligible.includes(item)) call('add_to_cart', { dish_id: item.dish_id, quantity: 0 })
+      }
+      return 'I removed items that conflict with your new restrictions. What would you like instead?'
+    }
+  }
   if (/^(?:track|status|cancel|where is my order)\b/.test(t)) {
     if (!u.orders.length) return 'There are no orders to track.'
     const o = call('track_order', {})
@@ -142,7 +267,11 @@ function chat(u, message, call) {
   const previous = target && dishes.find((d) => d.id === target.dish_id)
   const { quantity, swap, filters, named, query, cap } = parse(t, u.profile, previous)
   if (/make it (?:one|two|three|four|[0-9]+)|^two$|remove|delete/.test(t)) {
-    if (!target) return 'Which dish would you like to change?'
+    if (!target) {
+      if (!/remove|delete/.test(t) && Number.isInteger(quantity) && quantity > 0 && quantity <= 99)
+        u.clarify = { quantity, expires: Date.now() + 300000 }
+      return 'Which dish would you like to change?'
+    }
     const result = call('add_to_cart', {
       dish_id: target.dish_id,
       replace_dish_id: target.dish_id,
@@ -150,13 +279,14 @@ function chat(u, message, call) {
     })
     return result.items.length ? preview() : 'Your cart is empty.'
   }
-  if (swap && previous?.spice_level <= 1)
+  if (swap && previous?.spice_level <= 1 && /less spicy|milder|mild/.test(t))
     return 'That dish is already at the lowest spice level. Would you like a different dish?'
   if (swap && !last) return 'Which dish would you like to replace?'
   const adding = /^(also |add )/.test(t) && last && !swap
-  const count = swap ? target.quantity : quantity
+  const continueEdit = question?.expires > Date.now() && quantity === 1 && query && !last
+  const count = swap ? target.quantity : continueEdit ? question.quantity : quantity
   const available =
-    Math.min(cap, u.profile.budget) -
+    Math.min(cap, u.profile.budget, u.limit ?? Infinity) -
     (swap || adding ? cart.total : 0) +
     (swap ? target.price * count : 0)
   filters.max_price = Math.floor(available / count)
@@ -210,6 +340,24 @@ function chat(u, message, call) {
   let match = find(args, sameShop)
   let reason =
     named && !requested ? 'I cannot find ' + named + ' open in ' + u.profile.city + '.' : ''
+  if (!match && /suggest|recommend|kuch/.test(t) && !query && !named) {
+    match = find({ ...filters, cuisine: undefined }, sameShop)
+  }
+  if (!match && !swap && query && query.includes(' ')) {
+    // Match intervening words, e.g. "chicken biryani" with "Hyderabadi Chicken Dum Biryani".
+    const terms = query.split(' ')
+    const candidates = call('search_restaurants', { ...filters, query: terms[0] }).restaurants
+    for (const r of candidates) {
+      if (sameShop && sameShop !== r.id) continue
+      const d = call('get_menu', { ...filters, restaurant_id: r.id, query: terms[0] })
+        .dishes.filter((x) => terms.every((w) => x.name.toLowerCase().split(' ').includes(w)))
+        .sort((x, y) => y.rating - x.rating)[0]
+      if (d) {
+        match = { r, d }
+        break
+      }
+    }
+  }
   if (!match && (query || filters.cuisine) && !swap) {
     reason =
       'No safe match for ' +
@@ -221,6 +369,48 @@ function chat(u, message, call) {
       '.'
     if (query) match = find({ ...filters, query: query.split(' ')[0] }, sameShop)
     if (!match && !filters.cuisine && count === 1) match = find(filters, sameShop)
+  }
+  if (!match && count > 1 && query && !swap && !adding) {
+    // Price fewer portions without increasing the user's limit.
+    const limit = Math.min(cap, u.profile.budget, u.limit ?? Infinity)
+    const single = find({ ...filters, max_price: limit, query }, sameShop)
+    if (single) {
+      const quote = single.d.price * count
+      const fits = Math.floor(limit / single.d.price)
+      return (
+        count +
+        ' × ' +
+        single.d.name +
+        ' would cost ₹' +
+        quote +
+        '. Your limit covers ' +
+        fits +
+        ' portions. Would you like to change the quantity?'
+      )
+    }
+  }
+  if (!match && filters.cuisine && !swap && !query) {
+    const other = find({ ...filters, cuisine: undefined }, sameShop)
+    if (other) {
+      u.offer = {
+        args: { dish_id: other.d.id, quantity: count, replace_cart: !adding },
+        expires: Date.now() + 300000,
+      }
+      return (
+        (reason || 'No safe match for that cuisine.') +
+        ' Would you consider ' +
+        count +
+        ' × ' +
+        other.d.name +
+        ' from ' +
+        other.r.name +
+        ' for ₹' +
+        other.d.price * count +
+        ' as a different cuisine' +
+        (last && !adding ? ' replacing your current cart' : '') +
+        '? Say yes for a preview.'
+      )
+    }
   }
   if (!match)
     return (
@@ -254,6 +444,6 @@ function chat(u, message, call) {
     )
   }
   call('add_to_cart', change)
-  return r.name + ' · ' + d.eta + ' min · ' + preview()
+  return d.eta + ' min · ' + preview()
 }
 module.exports = chat

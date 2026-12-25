@@ -25,9 +25,17 @@ app.use((req, res, next) => {
   res.set('Cache-Control', 'no-store')
   next()
 })
+app.use((req, res, next) => {
+  const origin = req.get('origin')
+  if (origin && !['http://' + req.get('host'), 'https://' + req.get('host')].includes(origin))
+    return res.status(403).json({ error: 'Origin not allowed' })
+  next()
+})
 app.use(express.json({ limit: '16kb' }))
 app.use(express.static('public'))
-const pool = process.env.DATABASE_URL && new (require('pg').Pool)()
+const pool =
+  process.env.DATABASE_URL &&
+  new (require('pg').Pool)({ connectionString: process.env.DATABASE_URL })
 const id = () => crypto.randomBytes(32).toString('hex')
 const hash = (s) => crypto.createHash('sha256').update(s).digest('hex')
 app.use('/api/eval', require('express-rate-limit').rateLimit({ limit: 120, windowMs: 60000 }))
@@ -149,7 +157,8 @@ function safe(d, p) {
   const blocked = p.allergens.map(normalize)
   return (
     allowed &&
-    (p.diet !== 'jain' || d.jain_friendly) &&
+    (!p.restrictVeg || d.veg_type === 'veg') &&
+    ((p.diet !== 'jain' && !p.restrictJain) || (d.jain_friendly && d.veg_type === 'veg')) &&
     !d.allergens.some(
       (x) => blocked.includes(normalize(x)) || (blocked.includes('nut') && x.includes('nut')),
     )
@@ -183,8 +192,35 @@ const schemas = {
   cancel_order: { order_id: str },
 }
 const line = z.object({ dish_id: str, name: str, quantity: money, price: money })
-const cartSchema = { items: z.array(line), total: z.number(), budget: money }
-const orderSchema = { ...cartSchema, order_id: str, status: str, address: str }
+const cartSchema = {
+  items: z.array(line),
+  total: z.number(),
+  budget: money,
+  eta: z.number().optional(),
+}
+const orderSchema = {
+  ...cartSchema,
+  order_id: str,
+  status: str,
+  address: str,
+  time: z.number(),
+  cancelled: z.boolean().optional(),
+}
+const descriptions = {
+  search_restaurants:
+    'Find open restaurants in the account city. Query a dish by name, max_price is per portion in INR and max_eta is minutes. Your profile always applies.',
+  get_menu:
+    'Use a restaurant_id from search_restaurants. Check spice, ETA, allergens and price before adding a dish.',
+  add_to_cart:
+    'Increment quantity, zero removes. replace_dish_id sets absolute quantity for that item. Use replace_cart only with permission. Edits invalidate previews.',
+  view_cart: 'Read the signed-in account’s items, ETA, spending limit and total.',
+  preview_order:
+    'Show the full preview to the user and wait for approval. Replaces previous confirmation IDs. Expires after five minutes.',
+  place_order:
+    'Use confirmation_id only after approval. On the high-value warning get fresh approval, then repeat with confirm_high_value=true.',
+  track_order: 'Fetch an order by order_id or the latest for this account.',
+  cancel_order: 'Cancel the requested order_id while placed or accepted, at the owner’s request.',
+}
 const outputs = {
   search_restaurants: {
     restaurants: z.array(
@@ -205,6 +241,8 @@ const outputs = {
         name: str,
         price: money,
         eta: money,
+        restaurant_id: str,
+        prep_minutes: money,
         veg_type: str,
         allergens: z.array(str),
         rating: z.number(),
@@ -223,9 +261,27 @@ const outputs = {
 function execute(u, name, input) {
   check(Object.hasOwn(schemas, name), 'Unknown tool')
   const a = z.object(schemas[name]).strict().parse(input)
-  const p = u.profile
+  // A conversation may add restrictions but never loosen the stored profile.
+  const p = {
+    ...u.profile,
+    allergens: u.profile.allergens.concat(u.avoiding || []),
+    restrictVeg: !!u.vegetarian,
+    restrictJain: !!u.jain,
+    budget: Math.min(u.profile.budget, u.limit ?? Infinity),
+  }
   const total = (items) => items.reduce((s, i) => s + i.price * i.quantity, 0)
-  const cart = () => ({ items: u.cart, total: total(u.cart), budget: p.budget })
+  const cart = () => ({
+    items: u.cart,
+    total: total(u.cart),
+    budget: p.budget,
+    eta: Math.max(
+      0,
+      ...u.cart.map((i) => {
+        const item = dish(i.dish_id)
+        return eta(restaurant(item.restaurant_id), item, p)
+      }),
+    ),
+  })
   const matches = (r, d) =>
     safe(d, { ...p, allergens: p.allergens.concat(a.exclude || []) }) &&
     (!a.jain || d.jain_friendly) &&
@@ -248,7 +304,7 @@ function execute(u, name, input) {
       )
         continue
       const menu = dishes.filter((d) => d.restaurant_id === r.id && matches(r, d))
-      if (a.restaurant_id) return { dishes: menu.map((d) => ({ ...d, eta: eta(r, d, p) })) }
+      if (name === 'get_menu') return { dishes: menu.map((d) => ({ ...d, eta: eta(r, d, p) })) }
       if (menu.length)
         results.push({
           id: r.id,
@@ -259,17 +315,22 @@ function execute(u, name, input) {
           eta: Math.min(...menu.map((d) => eta(r, d, p))),
         })
     }
-    return a.restaurant_id
+    return name === 'get_menu'
       ? { dishes: [] }
       : { restaurants: results.sort((x, y) => y.rating - x.rating) }
   }
   if (name === 'view_cart') return cart()
   if (name === 'add_to_cart') {
     const d = dish(a.dish_id)
+    if (a.replace_dish_id)
+      check(
+        u.cart.some((i) => i.dish_id === a.replace_dish_id),
+        'Choose an item already in your cart',
+      )
     const items = a.replace_cart ? [] : u.cart.filter((i) => i.dish_id !== a.replace_dish_id)
     check(
       d &&
-        safe(d, p) &&
+        (a.quantity === 0 || safe(d, p)) &&
         restaurant(d.restaurant_id).is_open &&
         restaurant(d.restaurant_id).city === p.city,
       'Unavailable or conflicts with profile',
@@ -279,7 +340,7 @@ function execute(u, name, input) {
       'One restaurant per cart',
     )
     const quantity =
-      a.quantity === 0 || a.replace_dish_id
+      a.quantity === 0 || a.replace_dish_id === d.id
         ? a.quantity
         : a.quantity + (items.find((i) => i.dish_id === d.id)?.quantity || 0)
     check(quantity <= 99, 'Maximum 99 portions per item')
@@ -293,6 +354,8 @@ function execute(u, name, input) {
         p.budget +
         ' budget. Try fewer portions or a cheaper dish.',
     )
+    if (u.invite && (!next.length || d.restaurant_id !== u.invite.shop)) delete u.invite
+    if (!next.length) delete u.limit
     u.cart = next
     delete u.pending
     delete u.offer
@@ -336,6 +399,8 @@ function execute(u, name, input) {
       order_id: id().slice(0, 12),
     })
     u.cart = []
+    delete u.invite
+    delete u.limit
     delete u.pending
     delete u.offer
     delete u.preview
@@ -348,7 +413,26 @@ function execute(u, name, input) {
   }
   return { ...o, address: o.address || p.address, status: status(o) }
 }
+function describeCall(name, args, result) {
+  // The trace is visible on screen. Exclude bearer tokens, delivery addresses and checkout IDs.
+  if (name === 'search_restaurants') return result.restaurants.length + ' shops'
+  if (name === 'get_menu') return args.restaurant_id + ' · ' + result.dishes.length + ' dishes'
+  if (name === 'add_to_cart') return args.dish_id + ' · ₹' + result.total
+  if (name === 'preview_order') return '₹' + result.total + ' · awaiting approval'
+  if (name === 'view_cart') return result.items.length + ' lines'
+  if (result.error) return 'extra confirmation needed'
+  return result.status
+}
 const chat = require('./chat.cjs')
+const group = require('./group.cjs')
+async function locate(secret) {
+  if (!pool) return Object.values(users).find((u) => u.invite?.digest === secret)
+  const row = await pool.query("SELECT data FROM accounts WHERE data->'invite'->>'digest'=$1", [
+    secret,
+  ])
+  return row.rows[0]?.data
+}
+group(app, { hash, locate, serialize, save, execute, safe, check })
 let queue = Promise.resolve()
 function run(token, fn, clearOnFailure = false) {
   return serialize(async () => {
@@ -381,16 +465,8 @@ function serialize(fn) {
   return task
 }
 app.use(async (req, res, next) => {
-  if (
-    req.headers.origin &&
-    !['https://' + req.get('host'), 'http://' + req.get('host')].includes(req.headers.origin)
-  )
-    return res.sendStatus(403)
-  req.token = req.headers.authorization?.replace(/^Bearer /, '') || ''
-  if (
-    !/^[a-f0-9]{64}\.[a-f0-9]{64}$/.test(req.token) ||
-    !(await read(req.token.split('.')[0]))?.sessions.includes(hash(req.token))
-  )
+  req.token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64}\.[a-f0-9]{64})$/i)?.[1] || ''
+  if (!req.token || !(await read(req.token.split('.')[0]))?.sessions.includes(hash(req.token)))
     return res.sendStatus(401)
   next()
 })
@@ -401,22 +477,22 @@ app.post('/mcp', async (req, res) => {
     server.registerTool(
       name,
       {
-        description:
-          name === 'add_to_cart'
-            ? 'Increment quantity, zero removes. replace_dish_id sets absolute quantity.'
-            : name === 'place_order'
-              ? 'Only after user approval. Ask again above 2000.'
-              : name.replaceAll('_', ' '),
+        description: descriptions[name],
         inputSchema,
         outputSchema: outputs[name],
       },
       async (args) => {
         try {
-          const data = await run(req.token, (u) => execute(u, name, args))
+          // Validate inside the transaction so an invalid response cannot commit an unseen order.
+          const data = await run(req.token, (u) => {
+            const result = execute(u, name, args)
+            return result.error ? result : z.object(outputs[name]).parse(result)
+          })
+          const output = data.error ? undefined : data
           return {
-            structuredContent: data.error ? undefined : data,
+            structuredContent: output,
             isError: !!data.error,
-            content: [{ type: 'text', text: JSON.stringify(data) }],
+            content: [{ type: 'text', text: JSON.stringify(output ?? data) }],
           }
         } catch (e) {
           return { isError: true, content: [{ type: 'text', text: e.message }] }
@@ -432,6 +508,20 @@ app.post('/mcp', async (req, res) => {
   await server.connect(transport)
   await transport.handleRequest(req, res, req.body)
 })
+app.post('/api/share', async (req, res) => {
+  const { enabled } = z.object({ enabled: z.boolean() }).strict().parse(req.body)
+  res.json(
+    await run(req.token, (u) => {
+      delete u.invite
+      if (!enabled) return { active: false }
+      const shop = group.kitchen(u.cart)
+      check(shop, 'Choose a dish before inviting friends.')
+      const secret = id()
+      u.invite = { digest: hash(secret), shop, expires: Date.now() + 1800000 }
+      return { secret, expires: u.invite.expires }
+    }),
+  )
+})
 app.post('/api/profile', async (req, res) => {
   const updates = z.object({ budget: money, address: str.optional() }).strict().parse(req.body)
   res.json(
@@ -442,6 +532,7 @@ app.post('/api/profile', async (req, res) => {
         'Remove items before lowering your budget below the cart total.',
       )
       Object.assign(u.profile, updates)
+      delete u.limit
       delete u.preview
       delete u.offer
       delete u.pending
@@ -454,6 +545,21 @@ app.get('/api/state', async (req, res) =>
   res.json(
     await run(req.token, (u) => ({
       profile: u.profile,
+      action:
+        u.chatSession !== hash(req.token)
+          ? null
+          : u.offer?.expires > Date.now()
+            ? 'Review alternative'
+            : u.pending &&
+                u.pending === u.preview?.confirmation_id &&
+                u.preview.expires > Date.now()
+              ? u.again
+                ? 'Confirm high-value order'
+                : 'Confirm ₹' + u.cart.reduce((n, i) => n + i.price * i.quantity, 0)
+              : null,
+      avoiding: u.avoiding || [],
+      restrictions: { veg: !!u.vegetarian, jain: !!u.jain },
+      inviteUntil: u.invite?.expires || 0,
       cart: execute(u, 'view_cart', {}),
       order: u.orders.length ? execute(u, 'track_order', {}) : null,
     })),
@@ -471,11 +577,26 @@ app.get('/api/events', async (req, res) => {
   })
   res.flushHeaders()
   let previous = ''
+  let cartSnapshot
   async function push() {
     try {
-      const order = await run(req.token, (u) =>
-        u.orders.length ? execute(u, 'track_order', {}) : null,
-      )
+      const { order, cart } = await run(req.token, (u) => ({
+        order: u.orders.length ? execute(u, 'track_order', {}) : null,
+        cart: JSON.stringify([
+          u.cart,
+          u.invite?.digest,
+          u.profile.budget,
+          u.avoiding,
+          u.vegetarian,
+          u.jain,
+          u.limit,
+          u.preview?.confirmation_id,
+          u.preview?.warned,
+        ]),
+      }))
+      if (cartSnapshot !== undefined && cartSnapshot !== cart)
+        res.write('data: {"cartChanged":true}\n\n')
+      cartSnapshot = cart
       const data = JSON.stringify(order)
       if (data !== previous) res.write('data: ' + data + '\n\n')
       else res.write(': heartbeat\n\n')
@@ -501,11 +622,31 @@ app.post('/api/chat', async (req, res) => {
   try {
     const reply = await run(
       req.token,
-      (u) =>
-        chat(u, str.parse(req.body.message), (name, args) => {
-          send({ tool: name })
-          return execute(u, name, args)
-        }),
+      (u) => {
+        const session = hash(req.token)
+        if (u.chatSession !== session) {
+          delete u.pending
+          delete u.offer
+          delete u.clarify
+          delete u.again
+          u.chatSession = session
+        }
+        return chat(u, str.parse(req.body.message), (name, args) => {
+          const started = performance.now()
+          try {
+            const result = execute(u, name, args)
+            send({
+              tool: name,
+              summary: describeCall(name, args, result),
+              ms: Math.round((performance.now() - started) * 100) / 100,
+            })
+            return result
+          } catch (error) {
+            send({ tool: name, summary: 'rejected' })
+            throw error
+          }
+        })
+      },
       true,
     )
     for (const word of reply.split(' ')) {
@@ -529,6 +670,10 @@ async function start() {
   if (pool)
     await pool.query(
       'CREATE TABLE IF NOT EXISTS accounts(key text PRIMARY KEY,data jsonb NOT NULL)',
+    )
+  if (pool)
+    await pool.query(
+      "CREATE INDEX IF NOT EXISTS invite_lookup ON accounts ((data->'invite'->>'digest')) WHERE data->'invite' IS NOT NULL",
     )
   const listener = app.listen(process.env.PORT || 3000, () =>
     console.log('Ready', listener.address().port),
