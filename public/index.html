@@ -1,20 +1,382 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Twiggy Genie</title>
-<style>
-*{box-sizing:border-box}body{margin:auto;background:#f6f5ed;color:#183c30;font:16px system-ui;max-width:1180px;padding:0 5%}header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{padding:24px 0;border-bottom:1px solid #ced4ca}b{font-size:24px;letter-spacing:-1px}b span{color:#e34d20}main{display:grid;grid-template-columns:2fr 1fr;gap:32px;margin:44px auto}article,aside{background:white;border:1px solid #dedfd6;border-radius:24px;padding:28px}aside{align-self:start}h1{font:normal clamp(40px,5vw,72px)/1 Georgia;letter-spacing:-2px;margin:20px 0}h2{margin-top:0}input,button,select{border:1px solid #d0d6cd;background:white;color:inherit;padding:13px;border-radius:14px;font:inherit;min-width:0}button{cursor:pointer;font-weight:600}button:hover{background:#ffe7d6}.primary{background:#194d39;color:white;border:0}.primary:hover{background:#28694e}form{display:grid;gap:12px}#feed{height:320px;overflow:auto;padding:10px 0}p{line-height:1.55;white-space:pre-line}.mine{background:#e3f1df;border-radius:16px;padding:12px;width:fit-content;margin-left:auto}small{color:#656f64}#ask{display:flex}#ask input{flex:1}#tracking{background:#ffead4;padding:15px;border-radius:15px}#signin{max-width:460px;margin:5vh auto} [hidden]{display:none!important}@media(max-width:760px){main{grid-template-columns:1fr;margin:16px auto}article,aside{padding:16px}#feed{height:220px}}
-</style>
-<header><b><span>✳</span> twiggy genie</b><nav id="account"></nav></header>
-<article id="signin"><h1>Welcome.</h1><p>Sign in or set up your food profile.</p>
-<form id="auth"><input name="email" type=email placeholder="Email" required><input name="password" type=password minlength=8 required placeholder="Password (8+ characters)">
-<button class="primary" value="login">Log in</button>
-<select name="city"><option>Bengaluru<option>Delhi<option>Mumbai<option>Pune<option>Hyderabad<option>Chennai</select>
-<select name="diet"><option>veg<option>nonveg<option>jain<option>eggetarian</select>
-<input name="address" placeholder="Delivery address"><input name="allergens" placeholder="Allergens, comma separated"><label>Budget ₹ <input name="budget" type=number min=1 value=500></label><button value="signup">Create account</button></form>
-<p id="error"></p><button id="demo">Try a Bengaluru demo →</button></article>
-<main hidden id="shop"><article><small>GENIE CHAT</small><h1>What’s cooking?</h1>
-<nav id="chips"><button>Spicy under 300</button><button>Chicken biryani</button><button>My usual</button></nav>
-<div id="feed" aria-live="polite"></div>
-<form id="ask"><input id="msg" required maxlength=120 placeholder="Tell me what you’re craving"><button type=button id="mic" aria-label="Voice input">🎙</button><button class="primary">Send ↑</button></form>
-<p><label><input type=checkbox id="speak"> Read replies aloud</label></p></article>
-<aside><h2>Your cart</h2><p id="cart"></p><hr><footer><strong>Total</strong><b id="amount"></b></footer><p id="limits"></p><button id="review">Review order</button><p hidden id="tracking"></p><details><summary>MCP access</summary><input id="key" readonly type=password><button id="copy">Copy token</button></details></aside></main>
-<script src="/app.js"></script></html>
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Twiggy Genie</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: auto;
+      background: #f6f5ed;
+      color: #183c30;
+      font: 16px system-ui;
+      max-width: 1180px;
+      padding: 0 5%;
+    }
+    header,
+    footer,
+    nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      padding: 24px 0;
+      border-bottom: 1px solid #ced4ca;
+    }
+    b {
+      font-size: 24px;
+      letter-spacing: -1px;
+    }
+    b span {
+      color: #e34d20;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 32px;
+      margin: 44px auto;
+    }
+    article,
+    aside {
+      background: white;
+      border: 1px solid #dedfd6;
+      border-radius: 24px;
+      padding: 28px;
+    }
+    aside {
+      align-self: start;
+    }
+    h1 {
+      font: normal clamp(40px, 5vw, 72px)/1 Georgia;
+      letter-spacing: -2px;
+      margin: 20px 0;
+    }
+    h2 {
+      margin-top: 0;
+    }
+    input,
+    button,
+    select {
+      border: 1px solid #d0d6cd;
+      background: white;
+      color: inherit;
+      padding: 13px;
+      border-radius: 14px;
+      font: inherit;
+      min-width: 0;
+    }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button:hover {
+      background: #ffe7d6;
+    }
+    .primary {
+      background: #194d39;
+      color: white;
+      border: 0;
+    }
+    .primary:hover {
+      background: #28694e;
+    }
+    form {
+      display: grid;
+      gap: 12px;
+    }
+    #feed {
+      height: 320px;
+      overflow: auto;
+      padding: 10px 0;
+    }
+    p {
+      line-height: 1.55;
+      white-space: pre-line;
+    }
+    .mine {
+      background: #e3f1df;
+      border-radius: 16px;
+      padding: 12px;
+      width: fit-content;
+      margin-left: auto;
+    }
+    small {
+      color: #656f64;
+    }
+    #ask {
+      display: flex;
+    }
+    #ask input {
+      flex: 1;
+    }
+    #tracking {
+      background: #ffead4;
+      padding: 15px;
+      border-radius: 15px;
+    }
+    #signin {
+      max-width: 460px;
+      margin: 5vh auto;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 760px) {
+      main {
+        grid-template-columns: 1fr;
+        margin: 16px auto;
+      }
+      article,
+      aside {
+        padding: 16px;
+      }
+      #feed {
+        height: 220px;
+      }
+    }
+    #signin {
+      max-width: none;
+      display: grid;
+      grid-template-columns: 1.3fr 1fr;
+      align-items: center;
+      gap: 7vw;
+      margin: 9vh auto;
+    }
+    .intro h1 {
+      font-size: clamp(52px, 6.5vw, 94px);
+      letter-spacing: -0.055em;
+      line-height: 1.02;
+    }
+    .intro em {
+      color: #c8421c;
+    }
+    .intro p {
+      max-width: 400px;
+      font-size: 18px;
+      color: #496255;
+      margin-bottom: 30px;
+    }
+    .intro small,
+    article > small {
+      font-weight: 700;
+      letter-spacing: 0.14em;
+    }
+    blockquote {
+      border-left: 3px solid #e34d20;
+      margin: 36px 0 0;
+      padding: 4px 18px;
+      font: italic 21px/1.45 Georgia;
+      max-width: 410px;
+    }
+    #auth label,
+    #profile {
+      display: grid;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    #auth input,
+    #auth select {
+      font-weight: 400;
+      width: 100%;
+      font-size: 16px;
+    }
+    #register {
+      border: none;
+      text-decoration: underline;
+      padding: 6px 0;
+    }
+    #error {
+      color: #a22;
+    }
+    #profile {
+      gap: 12px;
+    }
+    #feed:empty:after {
+      content: 'Try a dish, a cuisine or a budget. I’ll check your profile before adding anything.';
+      display: block;
+      max-width: 330px;
+      color: #597062;
+      margin-top: 45px;
+      line-height: 1.6;
+    }
+    .trace {
+      overflow-wrap: anywhere;
+      color: #617266;
+    }
+    .progress {
+      background: #e5f4df;
+      border-radius: 14px;
+      padding: 12px;
+    }
+    #actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 12px;
+    }
+    #actions button {
+      padding: 8px 12px;
+    }
+    summary {
+      cursor: pointer;
+      margin: 12px 0;
+    }
+    #key {
+      width: 100%;
+    }
+    article,
+    aside {
+      min-width: 0;
+    }
+    @media (max-width: 760px) {
+      #signin {
+        grid-template-columns: 1fr;
+        gap: 24px;
+        margin: 26px auto;
+      }
+      blockquote {
+        display: none;
+      }
+      #ask {
+        gap: 4px;
+      }
+      #ask button {
+        padding: 10px;
+      }
+      #account {
+        font-size: 14px;
+      }
+      #feed {
+        height: 32vh;
+      }
+      .intro h1 {
+        font-size: 48px;
+      }
+    }
+  </style>
+  <header>
+    <b><span>✳</span> twiggy genie</b>
+    <nav id="account"></nav>
+  </header>
+  <section id="signin">
+    <div class="intro">
+      <small>FOOD DELIVERY · 6 CITIES</small>
+      <h1>What are you<br />craving <em>today?</em></h1>
+      <p>Tell Genie your budget, tastes and allergies. Review your picks before you order.</p>
+      <button id="demo" class="primary">Try the Bengaluru demo →</button>
+      <blockquote>“Something spicy under ₹300 in 30 minutes, no peanuts.”</blockquote>
+    </div>
+    <article>
+      <h2>Welcome to Twiggy</h2>
+      <form id="auth">
+        <label
+          >Email<input
+            name="email"
+            type="email"
+            autocomplete="email"
+            required
+            placeholder="you@example.com"
+        /></label>
+        <label
+          >Password<input
+            id="password"
+            name="password"
+            type="password"
+            minlength="8"
+            autocomplete="current-password"
+            required
+            placeholder="8+ characters"
+        /></label>
+        <button class="primary" id="login" value="login">Log in</button>
+        <div id="profile" hidden>
+          <label
+            >City<select name="city">
+              <option>Bengaluru</option>
+              <option>Delhi</option>
+              <option>Mumbai</option>
+              <option>Pune</option>
+              <option>Hyderabad</option>
+              <option>Chennai</option>
+            </select></label
+          >
+          <label
+            >Diet<select name="diet">
+              <option>veg</option>
+              <option>nonveg</option>
+              <option>jain</option>
+              <option>eggetarian</option>
+            </select></label
+          >
+          <label>Delivery address<input name="address" placeholder="City centre" /></label>
+          <details>
+            <summary>Delivery coordinates for ETA</summary>
+            <label>Latitude<input type="number" step="any" name="lat" min="-90" max="90" /></label>
+            <label
+              >Longitude<input type="number" step="any" name="lng" min="-180" max="180"
+            /></label>
+          </details>
+          <label>Allergens<input name="allergens" placeholder="Peanut, dairy, tree nut" /></label>
+          <label>Budget in ₹<input name="budget" type="number" min="1" value="500" /></label
+          ><button class="primary" value="signup">Create account</button>
+        </div>
+      </form>
+      <p role="alert" id="error"></p>
+      <button id="register">Create an account</button>
+    </article>
+  </section>
+  <main hidden id="shop">
+    <article>
+      <small>GENIE CHAT</small>
+      <h1>What’s cooking?</h1>
+      <nav id="chips">
+        <button>Spicy under 300</button><button>Masala dosa</button><button>My usual</button>
+      </nav>
+      <div id="feed" aria-live="polite"></div>
+      <form id="ask">
+        <input id="msg" required maxlength="120" placeholder="Tell me what you’re craving" /><button
+          type="button"
+          id="mic"
+          aria-label="Voice input"
+        >
+          🎙</button
+        ><button class="primary">Send ↑</button>
+      </form>
+      <p>
+        <label><input type="checkbox" id="speak" /> Read replies aloud</label>
+      </p>
+    </article>
+    <aside>
+      <h2>Your cart</h2>
+      <p id="cart"></p>
+      <hr />
+      <footer><strong>Total</strong><b id="amount"></b></footer>
+      <div id="actions">
+        <button value="make it two">Make it two</button
+        ><button value="less spicy">Less spicy</button><button value="remove">Remove last</button
+        ><button class="primary" value="yes">Yes</button>
+      </div>
+      <p id="limits"></p>
+      <button id="review">Review order</button>
+      <p hidden id="tracking"></p>
+      <details>
+        <summary>Budget and address</summary>
+        <form id="preferences">
+          <label
+            >Budget ₹ <input type="number" min="1" max="100000" id="newBudget" required /></label
+          ><label>Address <input id="newAddress" required maxlength="120" /></label
+          ><button>Save changes</button><output id="saved"></output>
+        </form>
+      </details>
+      <details>
+        <summary>MCP access</summary>
+        <input id="key" readonly type="password" /><button id="copy">Copy token</button>
+      </details>
+    </aside>
+  </main>
+  <script src="/app.js"></script>
+</html>
